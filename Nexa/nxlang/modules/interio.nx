@@ -1,0 +1,25 @@
+// InterIO - HTTP requests for NXLang.
+//
+// The implementation lives in the internal _inter_lib_bootstrap module.
+// InterIO is the public surface: include <interio> as io and call functions
+// such as io.get(url), io.post(url, body) or io.fetch(method, url, ...).
+//
+// headers and params may be a list of [name, value] pairs (NXLang has no
+// dictionary literal) or any mapping passed in from Python. Bodies may be
+// None, a string, bytes, or a list (sent as JSON).
+//
+// The functions are re-exported rather than wrapped so their optional
+// arguments keep working; NXLang functions have no default parameters.
+
+include <<_inter_lib_bootstrap>> as ilb
+
+InterIOERR = ilb.InterIOERR
+
+fetch = ilb.fetch
+get = ilb.get
+post = ilb.post
+put = ilb.put
+patch = ilb.patch
+delete = ilb.delete
+head = ilb.head
+options = ilb.options

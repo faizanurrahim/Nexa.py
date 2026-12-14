@@ -1,0 +1,14 @@
+[project]
+name = "{{PROJECT_NAME}}"
+version = "1.0.0"
+requires_nexa = "1.0.1"
+
+[dependencies]
+pydeps = []
+nxdeps = ["arglib"]
+
+[tool.nova.projectscripts]
+cli = "./entry.nx"
+
+[project.files]
+include = ["src/", "misc/"]

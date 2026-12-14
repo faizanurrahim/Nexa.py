@@ -263,11 +263,9 @@ def test_initialized_token_authenticates_dashboard():
     assert b"Errors (" in response[0]
 
 
-def test_nexa_dev_prints_exactly_one_token(tmp_path, monkeypatch):
-    from typer.testing import CliRunner
-
+def test_nexa_dev_prints_exactly_one_token(tmp_path, monkeypatch, capsys):
     import Nexa.nxserver as nxserver_module
-    from Nexa.nexa import app as cli
+    from Nexa import nexa as nexa_cli
 
     app_file = tmp_path / "demo.py"
     app_file.write_text(
@@ -283,10 +281,11 @@ def test_nexa_dev_prints_exactly_one_token(tmp_path, monkeypatch):
 
     monkeypatch.setattr(nxserver_module.NXserver, "run", fake_run)
 
-    result = CliRunner().invoke(cli, ["dev", str(app_file), "--no-reload"])
-    output = result.output + getattr(result, "stderr", "")
+    exit_code = nexa_cli.main(["dev", str(app_file), "--no-reload"])
+    captured = capsys.readouterr()
+    output = captured.out + captured.err
 
-    assert result.exit_code == 0, output
+    assert exit_code == 0, output
     assert started["debug"] is False
     assert isinstance(started["devtools"], DevTools)
     assert output.count("DevTools token:") == 1

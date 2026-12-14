@@ -1,0 +1,5 @@
+# {{PROJECT_NAME}} — NXLang command-line application.
+include <arglib> as al
+
+print("Hello from {{PROJECT_NAME}}!")
+print(al.parse())

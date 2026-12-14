@@ -118,7 +118,282 @@ curl -X POST http://127.0.0.1:3000/api/users \
 
 ---
 
-# Concept 2: Templating Using NXscript
+# Concept 2: Tsonify Data Parsing and Validation
+
+**Tsonify** is Nexa's template-driven JSON extraction and validation system.
+It lets an endpoint declare the fields and types it expects, rejects invalid
+requests before route logic uses them, and exposes successful values as
+attributes. It is not a JSON serializer and does not coerce values: a string
+containing `"42"` does not become an integer.
+
+Use Tsonify when an endpoint needs a clear request shape and consistent
+validation without repeating `dict` lookups and `isinstance()` checks in each
+route. It works with Nexa's own `NXserver` and request lifecycle and adds no
+web-framework dependency.
+
+## Template structure and syntax
+
+A template is a Python dictionary. Each key is the name of a field in the
+incoming JSON object, and each value is one Tsonify marker:
+
+```python
+user_template = {
+    "display_name": "{<str>:%name%}",
+    "age": "{<int>:%age%}",
+}
+```
+
+The marker has this exact form:
+
+```text
+{<TYPE>:%VARIABLE%}
+```
+
+- `TYPE` is a built-in type name (`str`, `int`, `float`, `bool`, or `any`) or
+  the name of a registered `DATAtype` subclass.
+- `VARIABLE` is the attribute name used to retrieve the extracted value.
+- The dictionary key on the left identifies the incoming JSON field.
+
+For example, the `display_name` field above is available as `data.name`:
+the JSON key and extracted variable are intentionally independent.
+
+Tsonify currently expects a top-level dictionary of field-name-to-marker
+entries. Each template value must be a complete marker; malformed strings,
+non-string field names, unknown types, and other template shapes are invalid.
+Variable names must be distinct public Python identifiers: Python keywords
+and names beginning with `_` are not allowed.
+
+All declared fields are required. If a field is present with JSON `null`, it
+is present and is accepted only by a matching type such as `<any>`. Incoming
+fields that are not mentioned in the template are ignored.
+
+## Built-in types
+
+| Marker | Accepted value | Notes |
+|---|---|---|
+| `<str>` | JSON string | No conversion from numbers or other values. |
+| `<int>` | JSON integer | Booleans are rejected even though Python treats `bool` as an `int` subclass. |
+| `<float>` | Finite JSON floating-point number | An integer such as `5` and a boolean are rejected; use a floating-point JSON number such as `5.0`. |
+| `<bool>` | JSON boolean | Only `true` and `false` JSON values are accepted, not strings such as `"true"`. |
+| `<any>` | Any JSON-compatible value | Accepts strings, integers, finite floats, booleans, arrays, objects, and `null`, including nested JSON values. |
+
+The corresponding Python type classes are exported from `Nexa.tson`:
+
+```python
+from Nexa.tson import DATAtype, string, integer, bool, float, any
+```
+
+Because `bool`, `float`, and `any` shadow Python built-ins in the importing
+module, import aliases are available when you need to refer to both:
+
+```python
+from Nexa.tson import bool as tson_bool
+from Nexa.tson import float as tson_float
+from Nexa.tson import any as tson_any
+```
+
+`boolean`, `float_type`, and `any_type` are also provided as alternate Python
+names. These Python class names do not change the marker spelling: templates
+use `<bool>`, `<float>`, and `<any>`.
+
+## Validate a request in an NXserver route
+
+Import `request` from `Nexa`, define a template, and call
+`request.tsonify(template)` inside the route:
+
+```python
+from Nexa import NXserver, jsonify, request
+
+app = NXserver("users-api")
+
+user_template = {
+    "name": "{<str>:%name%}",
+    "age": "{<int>:%age%}",
+}
+
+@app.post("/users")
+def create_user():
+    request.tsonify(user_template)
+    data = request.tson
+
+    return jsonify({
+        "created": True,
+        "name": data.name,
+        "age": data.age,
+    })
+
+if __name__ == "__main__":
+    app.run()
+```
+
+Send a JSON request with the declared fields:
+
+```bash
+curl -X POST http://127.0.0.1:3000/users \
+  -H "Content-Type: application/json" \
+  -d '{"name":"Ada","age":37}'
+```
+
+The response is:
+
+```json
+{
+  "created": true,
+  "name": "Ada",
+  "age": 37
+}
+```
+
+`request.tsonify()` returns the extracted result as well as storing it on the
+current request. You can either use its return value or read `request.tson`:
+
+```python
+data = request.tsonify(user_template)
+name = data.name
+
+# Equivalent after a successful call:
+name = request.tson.name
+```
+
+The result supports attribute access, mapping-style indexing, and conversion
+to a shallow dictionary copy:
+
+```python
+data.name
+data["name"]
+data.to_dict()
+```
+
+Attribute names cannot be reassigned on the result. Extracted lists and
+objects remain ordinary Python list and dictionary values.
+
+### Request data and isolation
+
+Tsonify reads the same cached JSON body exposed by `request.json`; it does not
+change the behavior or value of `request.json`. `jsonify()` and other Nexa
+response helpers are unchanged.
+
+Each HTTP request receives a new `Request` object, and its `tson` result is
+stored on that object. Values therefore do not leak between sequential or
+concurrent requests. Before a successful `tsonify()` call, `request.tson` is
+`None`.
+
+Send requests with `Content-Type: application/json`. A missing or
+non-object JSON body cannot satisfy a Tsonify object template and is rejected.
+The framework continues to enforce its configured maximum request-body size.
+
+## Custom data types
+
+Custom types extend `DATAtype`. Define `__called__()` to return the accepted
+built-in types using `self.defaults(...)`; optionally implement
+`__validate__()` for additional rules. A subclass is registered when it is
+defined, and its class name is the type name in the marker. Define the class
+before the route receives requests that use it.
+
+```python
+from Nexa import NXserver, jsonify, request
+from Nexa.tson import DATAtype, string
+
+class email(DATAtype):
+    def __called__(self):
+        return self.defaults(string)
+
+    def __validate__(self, value):
+        return (
+            isinstance(value, str)
+            and "@" in value
+            and "." in value.split("@")[-1]
+        )
+
+app = NXserver("email-api")
+email_template = {"email": "{<email>:%address%}"}
+
+@app.post("/subscribe")
+def subscribe():
+    request.tsonify(email_template)
+    return jsonify({"email": request.tson.address})
+```
+
+Validation occurs in two stages:
+
+1. Tsonify checks that the value matches at least one type declared by
+   `defaults(...)`.
+2. Tsonify calls the custom `__validate__(value)` method. It must return
+   `True` for the value to pass.
+
+`defaults(string, integer, bool)` declares an accepted set: a value may match
+any one of those built-in types. The custom validation step can make that set
+more restrictive, but cannot allow a value that matches none of the declared
+types. If a custom validator raises an exception, validation fails and the
+request is rejected.
+
+The public methods `__called__()`, `defaults()`, and `__validate__()` are part
+of the Tsonify extension API; keep their names unchanged. A type's
+`__called__()` should return the result of `self.defaults(...)`.
+
+## Errors and HTTP responses
+
+Tsonify automatically rejects invalid requests through NXserver's normal
+request error and response pipeline. These cases return **HTTP 400 Bad
+Request**:
+
+| Problem | Example detail |
+|---|---|
+| Malformed JSON | `Malformed JSON body: ...` |
+| Missing required field | `Missing required field 'name'.` |
+| Incorrect built-in type | `Field 'age' must be of type integer.` |
+| Failed custom validation | The affected field is reported as invalid. |
+| Invalid template or unknown type | A detail identifies the template or type problem. |
+
+The response uses Nexa's standard JSON error shape:
+
+```json
+{
+  "error": "Bad Request",
+  "detail": "Missing required field 'name'."
+}
+```
+
+Malformed JSON and template/data validation failures have different detail
+messages internally, while clients receive the same status and response
+shape. A route does not continue past a failed `request.tsonify()` call.
+
+## Using Tsonify outside a request
+
+The parser and its exceptions are also available for code that already has a
+Python payload:
+
+```python
+from Nexa.tson import parse
+
+data = parse(
+    {"name": "{<str>:%name%}"},
+    {"name": "Ada"},
+)
+print(data.name)
+```
+
+`parse(template, payload)` returns the same attribute-accessible result.
+Invalid templates raise `TemplateError`; invalid payloads raise
+`ValidationError`. In an NXserver route, `request.tsonify()` maps these
+failures to HTTP 400 automatically.
+
+## Tsonify API summary
+
+| API | Purpose |
+|---|---|
+| `request.tsonify(template)` | Validate the current request JSON and return extracted values. |
+| `request.tson` | Access the most recent successful result for the current request. |
+| `DATAtype` | Base class for custom template types. |
+| `__called__()` | Initialize a custom type's accepted defaults. |
+| `defaults(...)` | Declare one or more accepted built-in types. |
+| `__validate__(value)` | Add custom validation after the defaults pass. |
+| `Tsonify` / `parse()` | Compile and validate templates directly outside a request. |
+| `TemplateError` / `ValidationError` | Distinguish invalid templates from invalid data in direct parser use. |
+
+---
+
+# Concept 3: Templating Using NXscript
 
 Nexa.py includes a built-in templating engine called **NXscript**.
 
@@ -294,7 +569,7 @@ Here, `Name=name` passes the Python variable `name` into the NXscript template.
 The `{{Name}}` syntax tells NXscript to resolve the template variable using the value passed from Python.
 
 This allows developers to generate dynamic HTML pages without manually constructing HTML responses.
-# Concept 3: Database Management Using NXsql
+# Concept 4: Database Management Using NXsql
 
 Nexa.py provides **NXsql**, a database schema compiler and SQLite runner that simplifies database table creation and SQL execution.
 
@@ -674,7 +949,7 @@ Returns:
 | Use timestamp defaults | `CURRENT_TIMESTAMP` |
 
 **NXsql makes database schema creation and SQL execution easier while retaining compatibility with SQLite.**
-# Concept 4: NXscript (.nxs) — Nexa's Native Template and Scripting Language
+# Concept 5: NXscript (.nxs) — Nexa's Native Template and Scripting Language
 
 NXscript is Nexa.py's built-in template and scripting language, designed to make dynamic HTML rendering easier.
 

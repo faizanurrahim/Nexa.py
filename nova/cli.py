@@ -1,105 +1,167 @@
-"""Nova command-line interface."""
+"""Nova command-line interface.
+
+Implemented with the Python standard library's :mod:`argparse`.
+"""
 
 from __future__ import annotations
 
-import json
+import argparse
+import os
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 from typing import Optional
 
-import typer
-
 from . import __version__
-from .commands import CommandError, project_env, run_command
-from .env import create_venv, find_nexa_source, is_valid_venv, pip, run_in_venv
+from .commands import (
+    CommandError,
+    build_command_argv,
+    project_env,
+    run_command,
+)
+from .env import create_venv, find_nexa_source, is_valid_venv
+from .preset_manager import (
+    DEFAULT_PRESET,
+    PresetError,
+    create_project,
+    get_preset,
+    list_presets,
+    show_preset_info,
+)
 from .project import (
-    DEFAULT_CONFIG,
+    add_nexa_dependency,
+    add_python_dependency,
     ensure_layout,
     find_project_root,
     load_config,
+    nexa_dependencies,
     nova_dir,
+    project_scripts,
+    python_dependencies,
+    remove_dependency,
     runtime_dir,
     venv_python,
     write_config,
 )
 
-app = typer.Typer(
-    name="nova",
-    help="Nova — package and project manager for the Nexa ecosystem.",
-    add_completion=False,
-    no_args_is_help=True,
-)
+
+def _echo(message: str = "", *, err: bool = False) -> None:
+    print(message, file=sys.stderr if err else sys.stdout)
 
 
-def _project_root_or_exit() -> Path:
+def _project_root_or_none() -> Optional[Path]:
     root = find_project_root()
     if root is None:
-        typer.echo("Nova error: nexa.toml not found. Run 'nova init' first.", err=True)
-        raise typer.Exit(code=1)
+        _echo("Nova error: nexa.toml not found. Run 'nova init' first.", err=True)
+        return None
     return root
 
 
 def _nexa_version_from_config(cfg: dict) -> str:
-    project = cfg.get("project", {})
-    return str(project.get("nexa", "1.0.0"))
+    project = cfg.get("project", {}) or {}
+    return str(project.get("nexa") or project.get("requires_nexa") or "1.0.1")
 
 
-@app.command()
-def init(name: Optional[str] = typer.Option(None, "--name", "-n", help="Project name.")) -> None:
-    """Initialize a new Nexa project in the current directory."""
+def _print_preset_list() -> None:
+    presets = list_presets()
+    if not presets:
+        _echo("No presets installed.")
+        return
+    _echo("Available presets:")
+    for meta in presets:
+        marker = " (default)" if meta["name"] == DEFAULT_PRESET else ""
+        _echo(f"  {meta['name']:<10} {meta['description']}{marker}")
+
+
+# ---------------------------------------------------------------------------
+# Commands
+# ---------------------------------------------------------------------------
+
+
+def cmd_init(args: argparse.Namespace) -> int:
+    """Initialize a project from a preset."""
+    if args.list_presets:
+        _print_preset_list()
+        return 0
+
+    preset = args.preset or DEFAULT_PRESET
     root = Path.cwd().resolve()
-    if (root / "nexa.toml").is_file():
-        typer.echo("nexa.toml already exists; leaving it unchanged.")
+    project_name = args.name_option or args.name or root.name
+
+    try:
+        get_preset(preset)
+    except PresetError as exc:
+        _echo(f"Nova error: {exc}", err=True)
+        _echo("Run 'nova presets' to list the available presets.", err=True)
+        return 1
+
+    if args.name:
+        # A positional name always creates a new project directory.
+        destination = root / args.name
+        try:
+            create_project(project_name, preset, destination)
+        except PresetError as exc:
+            _echo(f"Nova error: {exc}", err=True)
+            return 1
+        root = destination.resolve()
+    elif (root / "nexa.toml").is_file():
+        # Preserve the previous behaviour: never rewrite an existing project.
+        _echo("nexa.toml already exists; leaving it unchanged.")
     else:
-        config = json.loads(json.dumps(DEFAULT_CONFIG))
-        if name:
-            config["project"]["name"] = name
-        # Use directory name as project name if not provided.
-        if not name:
-            config["project"]["name"] = root.name
-        write_config(root, config)
+        try:
+            create_project(project_name, preset, root, allow_existing=True)
+        except PresetError as exc:
+            _echo(f"Nova error: {exc}", err=True)
+            return 1
+
     ensure_layout(root)
-    # Initialize a real virtual environment (never leave an empty venv/ dir).
     try:
         create_venv(root)
-    except Exception as exc:
-        typer.echo(f"Nova error: failed to create virtual environment: {exc}", err=True)
-        raise typer.Exit(code=1)
-    # Create main.py if missing.
-    main_py = root / "main.py"
-    if not main_py.is_file():
-        main_py.write_text(
-            'from Nexa import NXserver\n\n'
-            'app = NXserver("{name}")\n\n'
-            '@app.get("/")\n'
-            'def home():\n'
-            '    return "Hello from Nexa!"\n\n'
-            'if __name__ == "__main__":\n'
-            '    app.run()\n'.format(name=root.name),
-            encoding="utf-8",
-        )
-    typer.echo(f"Initialized Nexa project in {root}")
-    typer.echo(f"Runtime resources: {root / '.nova' / 'nexa'}")
+    except Exception as exc:  # noqa: BLE001 - surfaced to the user
+        _echo(f"Nova error: failed to create virtual environment: {exc}", err=True)
+        return 1
+
+    _echo(f"Initialized Nexa project in {root}")
+    _echo(f"Preset: {preset}")
+    _echo(f"Runtime resources: {root / '.nova' / 'nexa'}")
+    return 0
 
 
-@app.command()
-def install(
-    package: Optional[str] = typer.Argument(None, help="Package to install (PyPI name)."),
-    nexa_dep: bool = typer.Option(False, "--nexa", help="Install as a Nexa dependency into .nova/nexa/LIB."),
-) -> None:
+def cmd_presets(args: argparse.Namespace) -> int:
+    """List all installed presets."""
+    _print_preset_list()
+    return 0
+
+
+def cmd_preset(args: argparse.Namespace) -> int:
+    """Show information about one preset."""
+    try:
+        _echo(show_preset_info(args.preset_name))
+    except PresetError as exc:
+        _echo(f"Nova error: {exc}", err=True)
+        return 1
+    return 0
+
+
+def cmd_install(args: argparse.Namespace) -> int:
     """Install dependencies into the project-local environment."""
-    root = _project_root_or_exit()
+    root = _project_root_or_none()
+    if root is None:
+        return 1
     cfg = load_config(root)
     ensure_layout(root)
-    create_venv(root)
+    try:
+        create_venv(root)
+    except Exception as exc:  # noqa: BLE001 - surfaced to the user
+        _echo(f"Nova error: failed to create virtual environment: {exc}", err=True)
+        return 1
     py = venv_python(root)
 
     # Install Nexa.py itself first.
     nexa_src = find_nexa_source()
     version = _nexa_version_from_config(cfg)
-    typer.echo("Installing Nexa.py...")
+    _echo("Installing Nexa.py...")
     if nexa_src:
         subprocess.run(
             [str(py), "-m", "pip", "install", "-e", nexa_src],
@@ -113,11 +175,10 @@ def install(
             cwd=str(root),
         )
 
+    package = args.package
     if package:
-        # Add to config.
-        if nexa_dep:
-            cfg.setdefault("nexa.dependencies", cfg.get("nexa.dependencies", {}))
-            cfg["nexa.dependencies"][package] = "latest"
+        if args.nexa_dep:
+            add_nexa_dependency(cfg, package)
             write_config(root, cfg)
             rd = runtime_dir(root)
             subprocess.run(
@@ -125,194 +186,189 @@ def install(
                 check=True,
                 cwd=str(root),
             )
-            typer.echo(f"Installed Nexa dependency {package} into .nova/nexa/LIB")
+            _echo(f"Installed Nexa dependency {package} into .nova/nexa/LIB")
         else:
-            cfg.setdefault("dependencies", cfg.get("dependencies", {}))
-            cfg["dependencies"][package] = "latest"
+            add_python_dependency(cfg, package)
             write_config(root, cfg)
             subprocess.run(
                 [str(py), "-m", "pip", "install", package],
                 check=True,
                 cwd=str(root),
             )
-            typer.echo(f"Installed {package}")
-        return
+            _echo(f"Installed {package}")
+        return 0
 
     # Install all declared dependencies.
-    deps = cfg.get("dependencies", {}) or {}
-    for name, constraint in deps.items():
+    for name, constraint in python_dependencies(cfg):
         spec = name if constraint in (None, "", "latest") else f"{name}{constraint}"
-        typer.echo(f"Installing {name}...")
+        _echo(f"Installing {name}...")
         subprocess.run(
             [str(py), "-m", "pip", "install", spec],
             check=True,
             cwd=str(root),
         )
 
-    nexa_deps = cfg.get("nexa.dependencies", {}) or {}
     rd = runtime_dir(root)
-    for name, constraint in nexa_deps.items():
+    for name, constraint in nexa_dependencies(cfg):
         spec = name if constraint in (None, "", "latest") else f"{name}{constraint}"
-        typer.echo(f"Installing Nexa dependency {name}...")
+        _echo(f"Installing Nexa dependency {name}...")
         subprocess.run(
             [str(py), "-m", "pip", "install", "--target", str(rd / "LIB"), spec],
             check=True,
             cwd=str(root),
         )
 
-    typer.echo("Installation complete.")
+    _echo("Installation complete.")
+    return 0
 
 
-@app.command()
-def update() -> None:
+def cmd_update(args: argparse.Namespace) -> int:
     """Update project dependencies."""
-    root = _project_root_or_exit()
+    root = _project_root_or_none()
+    if root is None:
+        return 1
     cfg = load_config(root)
     py = venv_python(root)
     if not py.is_file():
-        typer.echo("No virtual environment. Run 'nova install'.", err=True)
-        raise typer.Exit(code=1)
+        _echo("No virtual environment. Run 'nova install'.", err=True)
+        return 1
     subprocess.run([str(py), "-m", "pip", "install", "--upgrade", "pip"], check=False)
-    deps = list((cfg.get("dependencies", {}) or {}).keys())
+    deps = [name for name, _constraint in python_dependencies(cfg)]
     if deps:
         subprocess.run([str(py), "-m", "pip", "install", "--upgrade", *deps], check=False)
-    typer.echo("Dependencies updated.")
+    _echo("Dependencies updated.")
+    return 0
 
 
-@app.command()
-def remove(package: str) -> None:
+def cmd_remove(args: argparse.Namespace) -> int:
     """Remove a dependency."""
-    root = _project_root_or_exit()
+    root = _project_root_or_none()
+    if root is None:
+        return 1
     cfg = load_config(root)
     py = venv_python(root)
-    # Try pip uninstall
     if py.is_file():
-        subprocess.run([str(py), "-m", "pip", "uninstall", "-y", package], check=False)
-    # Remove from config
-    changed = False
-    if package in (cfg.get("dependencies", {}) or {}):
-        del cfg["dependencies"][package]
-        changed = True
-    if package in (cfg.get("nexa.dependencies", {}) or {}):
-        del cfg["nexa.dependencies"][package]
-        changed = True
-    if changed:
+        subprocess.run([str(py), "-m", "pip", "uninstall", "-y", args.package], check=False)
+    if remove_dependency(cfg, args.package):
         write_config(root, cfg)
-    typer.echo(f"Removed {package}.")
+    _echo(f"Removed {args.package}.")
+    return 0
 
 
-@app.command("list")
-def list_deps() -> None:
+def cmd_list(args: argparse.Namespace) -> int:
     """List installed dependencies."""
-    root = _project_root_or_exit()
+    root = _project_root_or_none()
+    if root is None:
+        return 1
     py = venv_python(root)
     if not py.is_file():
-        typer.echo("No virtual environment. Run 'nova install'.", err=True)
-        raise typer.Exit(code=1)
+        _echo("No virtual environment. Run 'nova install'.", err=True)
+        return 1
     subprocess.run([str(py), "-m", "pip", "list"], check=False)
+    return 0
 
 
-@app.command(context_settings={"allow_extra_args": True, "ignore_unknown_options": True})
-def run(
-    script: str = typer.Argument(
-        "main.py", help="Script name from [scripts], or a Python file to run."
-    ),
-    args: Optional[list[str]] = typer.Argument(
-        None, help="Extra arguments passed to the command."
-    ),
-) -> None:
+def _strip_separator(values: list[str]) -> list[str]:
+    if values and values[0] == "--":
+        return values[1:]
+    return values
+
+
+def cmd_run(args: argparse.Namespace) -> int:
     """Run a project script using the project environment."""
-    root = _project_root_or_exit()
+    root = _project_root_or_none()
+    if root is None:
+        return 1
     cfg = load_config(root)
-    scripts = cfg.get("scripts", {}) or {}
+    scripts = project_scripts(cfg)
+    extra = _strip_separator(list(args.args or []))
 
-    if script in scripts:
-        # Values in [scripts] are command lines, not filenames.
-        command = scripts[script]
+    if args.script in scripts:
         try:
-            code = run_command(root, command, list(args or []))
+            return run_command(root, scripts[args.script], extra)
         except CommandError as exc:
-            typer.echo(f"Nova error: {exc}", err=True)
-            raise typer.Exit(code=127) from exc
-        raise typer.Exit(code=code)
+            _echo(f"Nova error: {exc}", err=True)
+            return 127
 
-    # Not a configured script: preserve the direct "python file" behaviour.
-    path = Path(script)
+    # Not a configured script: preserve the direct file behaviour.
+    path = Path(args.script)
     if not path.is_absolute():
         path = root / path
     if not path.is_file():
-        typer.echo(
-            f"Script not found: {script!r} (no [scripts] entry and no such file)",
+        _echo(
+            f"Script not found: {args.script!r} (no project script entry and no such file)",
             err=True,
         )
-        raise typer.Exit(code=1)
+        return 1
     py = venv_python(root)
     if not py.is_file():
-        typer.echo("No virtual environment. Run 'nova install'.", err=True)
-        raise typer.Exit(code=1)
-    result = subprocess.run(
-        [str(py), str(path), *(args or [])], cwd=str(root), env=project_env(root)
-    )
-    raise typer.Exit(code=result.returncode)
+        _echo("No virtual environment. Run 'nova install'.", err=True)
+        return 1
+    env = project_env(root)
+    try:
+        argv = build_command_argv([str(path), *extra], root, env)
+    except CommandError as exc:
+        _echo(f"Nova error: {exc}", err=True)
+        return 127
+    result = subprocess.run(argv, cwd=str(root), env=env)
+    return result.returncode
 
 
-@app.command("exec", context_settings={"allow_extra_args": True, "ignore_unknown_options": True})
-def exec_cmd(ctx: typer.Context) -> None:
+def cmd_exec(args: argparse.Namespace) -> int:
     """Execute a command in the project environment."""
-    command = list(ctx.args)
+    command = _strip_separator(list(args.command or []))
     if not command:
-        typer.echo("No command provided.", err=True)
-        raise typer.Exit(code=1)
-    root = _project_root_or_exit()
+        _echo("No command provided.", err=True)
+        return 1
+    root = _project_root_or_none()
+    if root is None:
+        return 1
     py = venv_python(root)
     if not py.is_file():
-        typer.echo("No virtual environment. Run 'nova install'.", err=True)
-        raise typer.Exit(code=1)
-    import os
-
-    from .project import runtime_dir
+        _echo("No virtual environment. Run 'nova install'.", err=True)
+        return 1
 
     rd = runtime_dir(root)
     env = {**os.environ}
-    env["PYTHONPATH"] = os.pathsep.join([str(rd / "LIB"), str(root), os.environ.get("PYTHONPATH", "")]).rstrip(os.pathsep)
+    env["PYTHONPATH"] = os.pathsep.join(
+        [str(rd / "LIB"), str(root), os.environ.get("PYTHONPATH", "")]
+    ).rstrip(os.pathsep)
     env["PATH"] = os.pathsep.join([str(rd / "BIN"), os.environ.get("PATH", "")])
     result = subprocess.run(command, cwd=str(root), env=env)
-    raise typer.Exit(code=result.returncode)
+    return result.returncode
 
 
-@app.command()
-def doctor() -> None:
+def cmd_doctor(args: argparse.Namespace) -> int:
     """Diagnose the project environment."""
     root = find_project_root()
-    ok = True
-    checks = []
-    import sys as _sys
+    checks: list[tuple[str, bool, str]] = []
 
-    checks.append(("Python version", True, _sys.version.split()[0]))
+    checks.append(("Python version", True, sys.version.split()[0]))
     if root is None:
-        typer.echo("Nova doctor: no nexa.toml found.", err=True)
-        raise typer.Exit(code=1)
+        _echo("Nova doctor: no nexa.toml found.", err=True)
+        return 1
     checks.append(("nexa.toml", True, str(root / "nexa.toml")))
     try:
         cfg = load_config(root)
         checks.append(("config valid", True, "ok"))
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - reported as a failed check
         checks.append(("config valid", False, str(exc)))
-        ok = False
         cfg = {}
+
     nd = nova_dir(root)
     checks.append((".nova directory", nd.is_dir(), str(nd)))
     rd = runtime_dir(root)
     checks.append(("runtime dir", rd.is_dir(), str(rd)))
     for sub in ("main.nxnexa", "netstat"):
-        p = rd / sub
-        checks.append((f"runtime file {sub}", p.is_file(), str(p)))
+        path = rd / sub
+        checks.append((f"runtime file {sub}", path.is_file(), str(path)))
+
     py = venv_python(root)
     checks.append(("venv python", py.is_file(), str(py)))
     venv_ok = is_valid_venv(root)
     checks.append(("venv valid", venv_ok, "yes" if venv_ok else "no"))
+
     if py.is_file():
-        # pip availability
         try:
             res = subprocess.run(
                 [str(py), "-m", "pip", "--version"],
@@ -324,35 +380,41 @@ def doctor() -> None:
                 checks.append(("pip available", True, res.stdout.strip()))
             else:
                 checks.append(("pip available", False, res.stderr.strip()))
-                ok = False
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - reported as a failed check
             checks.append(("pip available", False, str(exc)))
-            ok = False
         try:
             res = subprocess.run(
-                [str(py), "-c", "import Nexa; print(Nexa.__version__ if hasattr(Nexa,'__version__') else 'ok')"],
+                [
+                    str(py),
+                    "-c",
+                    "import Nexa; print(Nexa.__version__ if hasattr(Nexa,'__version__') else 'ok')",
+                ],
                 capture_output=True,
                 text=True,
                 cwd=str(root),
             )
             if res.returncode == 0:
                 checks.append(("Nexa importable", True, res.stdout.strip()))
-                # version check
                 required = _nexa_version_from_config(cfg)
-                if res.stdout.strip() and res.stdout.strip() != required and res.stdout.strip() != "ok":
-                    checks.append(("Nexa version", False, f"installed {res.stdout.strip()}, required {required}"))
-                    ok = False
+                installed = res.stdout.strip()
+                if installed and installed != required and installed != "ok":
+                    checks.append(
+                        (
+                            "Nexa version",
+                            False,
+                            f"installed {installed}, required {required}",
+                        )
+                    )
                 else:
                     checks.append(("Nexa version", True, required))
             else:
                 checks.append(("Nexa importable", False, res.stderr.strip()))
-                ok = False
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - reported as a failed check
             checks.append(("Nexa importable", False, str(exc)))
-            ok = False
-    # deps
-    deps = list((cfg.get("dependencies", {}) or {}).keys())
+
+    deps = [name for name, _constraint in python_dependencies(cfg)]
     checks.append(("declared dependencies", True, ", ".join(deps) if deps else "(none)"))
+
     if py.is_file() and venv_ok:
         try:
             res = subprocess.run(
@@ -366,52 +428,187 @@ def doctor() -> None:
             else:
                 detail = (res.stdout + res.stderr).strip()
                 checks.append(("dependency check", False, detail or "conflicts found"))
-                ok = False
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - reported as a failed check
             checks.append(("dependency check", False, str(exc)))
-            ok = False
 
+    ok = True
     for name, good, detail in checks:
         status = "OK" if good else "FAIL"
-        typer.echo(f"  [{status}] {name}: {detail}")
+        _echo(f"  [{status}] {name}: {detail}")
         if not good:
             ok = False
     if ok:
-        typer.echo("All checks passed.")
+        _echo("All checks passed.")
     else:
-        typer.echo("Some checks failed.")
-    raise typer.Exit(code=0 if ok else 1)
+        _echo("Some checks failed.")
+    return 0 if ok else 1
 
 
-@app.command()
-def clean() -> None:
+def cmd_clean(args: argparse.Namespace) -> int:
     """Remove generated files that are safe to regenerate."""
-    root = _project_root_or_exit()
-    nd = nova_dir(root)
-    # Remove temp
-    temp = nd / "temp"
+    root = _project_root_or_none()
+    if root is None:
+        return 1
+    temp = nova_dir(root) / "temp"
     if temp.is_dir():
         for child in temp.iterdir():
             if child.is_file() or child.is_symlink():
                 child.unlink()
             elif child.is_dir():
                 shutil.rmtree(child, ignore_errors=True)
-    # Remove pycaches
     for pycache in root.rglob("__pycache__"):
         if pycache.is_dir():
             shutil.rmtree(pycache, ignore_errors=True)
-    typer.echo("Cleaned generated files.")
+    _echo("Cleaned generated files.")
+    return 0
 
 
-@app.callback(invoke_without_command=True)
-def main(ctx: typer.Context, version: bool = typer.Option(False, "--version", help="Show version.")) -> None:
-    if ctx.invoked_subcommand is not None:
-        return
-    if version:
-        typer.echo(f"Nova {__version__}")
-        raise typer.Exit()
-    typer.echo(ctx.get_help())
+# ---------------------------------------------------------------------------
+# Parser
+# ---------------------------------------------------------------------------
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """Build the ``nova`` argument parser."""
+    parser = argparse.ArgumentParser(
+        prog="nova",
+        description="Nova — package and project manager for the Nexa ecosystem.",
+    )
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"Nova {__version__}",
+        help="Show version.",
+    )
+    subparsers = parser.add_subparsers(dest="command", metavar="COMMAND")
+
+    init_parser = subparsers.add_parser(
+        "init", help="Initialize a new Nexa project from a preset."
+    )
+    init_parser.add_argument(
+        "name",
+        nargs="?",
+        default=None,
+        help="Create a new project directory with this name.",
+    )
+    init_parser.add_argument(
+        "-n",
+        "--name",
+        dest="name_option",
+        default=None,
+        help="Project name recorded in nexa.toml.",
+    )
+    init_parser.add_argument(
+        "-p",
+        "--preset",
+        default=None,
+        help=f"Preset to use (default: {DEFAULT_PRESET}).",
+    )
+    init_parser.add_argument(
+        "--list-presets",
+        action="store_true",
+        help="List available presets without creating a project.",
+    )
+    init_parser.set_defaults(handler=cmd_init)
+
+    presets_parser = subparsers.add_parser(
+        "presets", help="List all installed presets."
+    )
+    presets_parser.set_defaults(handler=cmd_presets)
+
+    preset_parser = subparsers.add_parser(
+        "preset", help="Inspect a preset."
+    )
+    preset_sub = preset_parser.add_subparsers(dest="preset_command", metavar="ACTION")
+    info_parser = preset_sub.add_parser("info", help="Show detailed preset information.")
+    info_parser.add_argument("preset_name", help="Preset name.")
+    info_parser.set_defaults(handler=cmd_preset)
+    preset_parser.set_defaults(handler=lambda args: _preset_usage(preset_parser))
+
+    install_parser = subparsers.add_parser(
+        "install", help="Install dependencies into the project-local environment."
+    )
+    install_parser.add_argument(
+        "package", nargs="?", default=None, help="Package to install (PyPI name)."
+    )
+    install_parser.add_argument(
+        "--nexa",
+        dest="nexa_dep",
+        action="store_true",
+        help="Install as a Nexa dependency into .nova/nexa/LIB.",
+    )
+    install_parser.set_defaults(handler=cmd_install)
+
+    update_parser = subparsers.add_parser(
+        "update", help="Update project dependencies."
+    )
+    update_parser.set_defaults(handler=cmd_update)
+
+    remove_parser = subparsers.add_parser("remove", help="Remove a dependency.")
+    remove_parser.add_argument("package", help="Package to remove.")
+    remove_parser.set_defaults(handler=cmd_remove)
+
+    list_parser = subparsers.add_parser("list", help="List installed dependencies.")
+    list_parser.set_defaults(handler=cmd_list)
+
+    run_parser = subparsers.add_parser(
+        "run", help="Run a project script using the project environment."
+    )
+    run_parser.add_argument(
+        "script",
+        nargs="?",
+        default="main.py",
+        help="Project script name, or a file to run.",
+    )
+    run_parser.add_argument(
+        "args",
+        nargs=argparse.REMAINDER,
+        help="Extra arguments passed to the command.",
+    )
+    run_parser.set_defaults(handler=cmd_run)
+
+    exec_parser = subparsers.add_parser(
+        "exec", help="Execute a command in the project environment."
+    )
+    exec_parser.add_argument(
+        "command",
+        nargs=argparse.REMAINDER,
+        help="Command and arguments to execute.",
+    )
+    exec_parser.set_defaults(handler=cmd_exec)
+
+    doctor_parser = subparsers.add_parser(
+        "doctor", help="Diagnose the project environment."
+    )
+    doctor_parser.set_defaults(handler=cmd_doctor)
+
+    clean_parser = subparsers.add_parser(
+        "clean", help="Remove generated files that are safe to regenerate."
+    )
+    clean_parser.set_defaults(handler=cmd_clean)
+
+    return parser
+
+
+def _preset_usage(parser: argparse.ArgumentParser) -> int:
+    parser.print_help()
+    return 1
+
+
+def main(argv: Optional[list[str]] = None) -> int:
+    """Entry point for the Nova CLI."""
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.command is None:
+        parser.print_help()
+        return 0
+    return args.handler(args)
+
+
+def app(argv: Optional[list[str]] = None):
+    """Console-script entry point (``nova = nova.cli:app``)."""
+    raise SystemExit(main(argv))
 
 
 if __name__ == "__main__":
-    app()
+    raise SystemExit(main())

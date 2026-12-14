@@ -1,0 +1,6 @@
+[preset]
+name = "basic"
+version = "1.0.0"
+description = "A minimal Nexa application"
+type = "application"
+entry = "main.py"

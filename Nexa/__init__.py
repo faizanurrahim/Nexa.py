@@ -1,9 +1,5 @@
 
-try:
-    from .nexa import app, __version__
-except ImportError:
-    app = None  # typer not installed
-    __version__ = "1.0.0"
+from .nexa import app, __version__
 from .asgi import ASGIAdaptor, ASGIServer
 from .blade import BladeCompiler, BladeNode, install_blade_loader
 from .blueprint import Blueprint

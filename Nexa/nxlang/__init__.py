@@ -8,10 +8,12 @@ Implemented in this release:
   ``include <<internal_module>> as alias``
 * ``do { } unless ERR as e { }`` error handling with inheritance matching
 * the ``ERR`` error hierarchy
+* user-defined functions, classes, decorators and ``classtools`` methods
+* native ``.nx`` modules loaded with ``include``
 * ``nexa exec`` integration
 
-Not implemented yet: a full language, expressions beyond calls/literals,
-user-defined functions, and Python interoperability.
+Not implemented yet: inheritance, loops, keyword/default arguments and Python
+interoperability.
 """
 
 from __future__ import annotations
@@ -25,11 +27,12 @@ from .environments import (
     list_environments,
 )
 from .errors import (
-    ERROR_TYPES,
     ERR,
+    ERROR_TYPES,
     CompileERR,
     EnvironmentERR,
     ImportERR,
+    InterIOERR,
     InternalERR,
     ModuleERR,
     NameERR,
@@ -55,6 +58,7 @@ __all__ = [
     "TypeERR",
     "NameERR",
     "InternalERR",
+    "InterIOERR",
     "ERROR_TYPES",
     "resolve_error_type",
     "Lexer",

@@ -1,0 +1,6 @@
+[preset]
+name = "web"
+version = "1.0.0"
+description = "A Nexa web application with templates and static files"
+type = "application"
+entry = "main.py"

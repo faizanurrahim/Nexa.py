@@ -1,0 +1,16 @@
+class BasicERR(ERR){pass}
+
+
+def run(code,type="code"){
+	if (type == "code"){
+	return exec(code)
+}
+	if (type=="file"){
+	return exec(code,type="module")
+	
+} 
+	else{
+	throw BasicERR("type not found" + str(type))
+}
+
+}

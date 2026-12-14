@@ -18,7 +18,8 @@ class Token:
 class Lexer:
     """Turn NXLang source text into a flat token stream."""
 
-    _PUNCTUATION = set("{}();,<>:=+-*/.![]")
+    _PUNCTUATION = set("{}();,<>:=+-*/%.![]@~")
+    _MULTI_CHAR = ("**", "<<", ">>", "==", "!=", "<=", ">=")
 
     def __init__(self, source: str, filename: str = "<nx>") -> None:
         self.source = source
@@ -119,7 +120,7 @@ class Lexer:
                 continue
 
             pair = self.source[self.pos:self.pos + 2]
-            if pair in ("<<", ">>"):
+            if pair in self._MULTI_CHAR:
                 tokens.append(Token("OP", pair, self.line, self.column))
                 self._advance(2)
                 continue

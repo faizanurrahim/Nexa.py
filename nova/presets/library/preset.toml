@@ -1,0 +1,6 @@
+[preset]
+name = "library"
+version = "1.0.0"
+description = "A reusable Nexa library with a Python API and CLI entry point"
+type = "library"
+entry = "cli.py"

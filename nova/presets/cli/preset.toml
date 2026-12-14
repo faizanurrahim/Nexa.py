@@ -1,0 +1,6 @@
+[preset]
+name = "cli"
+version = "1.0.0"
+description = "A Nexa NXLang command-line application"
+type = "application"
+entry = "entry.nx"

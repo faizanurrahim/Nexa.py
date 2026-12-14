@@ -1,0 +1,11 @@
+[project]
+name = "{{PROJECT_NAME}}"
+version = "1.0.0"
+requires_nexa = "1.0.1"
+
+[dependencies]
+pydeps = []
+nxdeps = []
+
+[tool.nova.projectscripts]
+start = "nexa dev main.py"

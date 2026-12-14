@@ -126,13 +126,17 @@ def build_command_argv(
     resolved = resolve_executable(executable, project_root, env)
     resolved_path = Path(resolved)
 
-    # A Python file configured as a command runs with the project interpreter.
-    if resolved_path.suffix.lower() == ".py":
+    # Python and NXLang sources run with the project interpreter.  NXLang is
+    # not executable on its own, so dispatch it through ``nexa exec``.
+    suffix = resolved_path.suffix.lower()
+    if suffix in (".py", ".nx"):
         python = venv_python(project_root)
         if not python.is_file():
             raise CommandError(
                 "no virtual environment; run 'nova install' to create one"
             )
+        if suffix == ".nx":
+            return [str(python), "-m", "Nexa", "exec", resolved, *tokens[1:]]
         return [str(python), resolved, *tokens[1:]]
 
     # Windows cannot CreateProcess a .cmd/.bat directly; use cmd.exe without

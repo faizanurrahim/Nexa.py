@@ -1,0 +1,6 @@
+[preset]
+name = "api"
+version = "1.0.0"
+description = "A Nexa JSON API application"
+type = "application"
+entry = "main.py"

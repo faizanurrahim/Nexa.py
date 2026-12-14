@@ -1,0 +1,9 @@
+[project]
+name = "{{PROJECT_NAME}}"
+version = "1.0.0"
+nexa = "1.0.1"
+
+[dependencies]
+
+[tool.nova.projectscripts]
+cli = "cli.py"

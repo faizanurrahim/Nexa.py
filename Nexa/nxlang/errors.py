@@ -99,6 +99,18 @@ class InternalERR(ERR):
     kind = "InternalERR"
 
 
+class InterIOERR(ERR):
+    """Error raised by the ``interio`` HTTP module."""
+
+    kind = "InterIOERR"
+
+
+class BasicERR(ERR):
+    """Error raised by the NXLang ``basic`` module."""
+
+    kind = "BasicERR"
+
+
 ERROR_TYPES: dict[str, type[ERR]] = {
     cls.__name__: cls
     for cls in (
@@ -112,6 +124,8 @@ ERROR_TYPES: dict[str, type[ERR]] = {
         TypeERR,
         NameERR,
         InternalERR,
+        InterIOERR,
+        BasicERR,
     )
 }
 

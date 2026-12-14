@@ -41,20 +41,10 @@ def create_venv(project_root: Path) -> Path:
 
     # If a directory exists but is not a valid environment, warn and recreate.
     if venv.exists():
-        import sys as _sys
-
-        try:
-            import typer as _typer
-
-            _typer.echo(
-                "Nova warning: existing .nova/venv is invalid or incomplete; recreating it.",
-                err=True,
-            )
-        except Exception:
-            print(
-                "Nova warning: existing .nova/venv is invalid or incomplete; recreating it.",
-                file=_sys.stderr,
-            )
+        print(
+            "Nova warning: existing .nova/venv is invalid or incomplete; recreating it.",
+            file=sys.stderr,
+        )
         shutil.rmtree(venv, ignore_errors=True)
 
     venv.parent.mkdir(parents=True, exist_ok=True)

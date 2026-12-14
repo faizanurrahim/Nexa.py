@@ -1,43 +1,115 @@
-# Python cache
+# ==================================================
+# Nexa.py - Git Ignore
+# ==================================================
+
+# Python cache and compiled files
 __pycache__/
 *.py[cod]
 *$py.class
+*.pyd
+*.so
 
 # Virtual environments
 .venv/
 venv/
 env/
+ENV/
+.python-version
 
-# Build files
+# Packaging and distribution
 build/
 dist/
 *.egg-info/
+.eggs/
+wheels/
+pip-wheel-metadata/
+share/python-wheels/
 
-# Testing
+# Testing and coverage
 .pytest_cache/
 .hypothesis/
+.tox/
+.nox/
 .coverage
 .coverage.*
 coverage.xml
 htmlcov/
+nosetests.xml
+test-results/
 
 # Linters and type checkers
 .ruff_cache/
 .mypy_cache/
 .pyre/
+.pytype/
+.dmypy.json
+dmypy.json
 
-# IDEs
+# IDEs and editors
 .vscode/
 .idea/
+*.swp
+*.swo
+*.swn
+*~
 
-# OS files
+# Jupyter
+.ipynb_checkpoints/
+
+# Operating systems
 .DS_Store
+.AppleDouble
+.LSOverride
 Thumbs.db
+Desktop.ini
+$RECYCLE.BIN/
 
-# Logs
+# Logs and temporary files
 *.log
+*.tmp
+*.temp
+*.bak
+*.old
+*.orig
 
-# Environment secrets
+# Environment variables and secrets
 .env
 .env.*
 !.env.example
+!.env.*.example
+*.pem
+*.key
+secrets/
+credentials/
+
+# Local databases
+*.sqlite
+*.sqlite3
+*.db
+
+# Documentation build output
+site/
+docs/_build/
+.mkdocs_cache/
+
+# Local runtime and server files
+*.pid
+*.sock
+.nexa/
+.nexa-cache/
+.nexa-runtime/
+instance/
+
+# Local configuration overrides
+nexa.local.toml
+nexa.local.yaml
+nexa.local.yml
+
+# Generated artifacts
+*.whl
+*.tar.gz
+*.zip
+*.spec
+
+# Windows / terminal artifacts
+*.stackdump

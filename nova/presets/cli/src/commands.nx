@@ -1,0 +1,3 @@
+# Project commands live here. Run the application with:
+#     nova run cli -- <arguments>
+print("commands module loaded")

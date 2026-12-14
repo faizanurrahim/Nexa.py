@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "Nexa.py"
-version = "1.0.0"
+version = "1.1.0"
 description = "Nexa.py — a Python-based web framework and development platform"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -38,9 +38,7 @@ classifiers = [
     "Topic :: Software Development :: Libraries :: Python Modules"
 ]
 
-dependencies = [
-    "typer"
-]
+dependencies = []
 
 [project.optional-dependencies]
 dev = ["watchfiles"]
@@ -62,10 +60,22 @@ packages = [
     "Nexa.LIB",
     "Nexa.NEXA",
     "Nexa.nxlang",
-    "nova"
+    "Nexa.tson",
+    "nova",
+    "nova.presets"
 ]
 
 include-package-data = true
+
+[tool.setuptools.package-data]
+"Nexa.nxlang" = [
+    "modules/*.nx",
+]
+nova = [
+    "presets/*/*",
+    "presets/*/*/*",
+    "presets/*/*/*/*",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

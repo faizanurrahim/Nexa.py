@@ -15,7 +15,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler
 from http.server import ThreadingHTTPServer as HTTPServer
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import TYPE_CHECKING, Any, Callable, Optional
 from urllib.parse import parse_qs, unquote, urlparse
 import uuid as _uuid
 
@@ -26,6 +26,9 @@ from .nx import Element, Fragment
 from .template import _unbind_loader, install_template_hooks  # noqa: F401 (re-exported by nserver.py)
 from .template import render_template as _render_template
 from .template import rndr_template as _rndr_template
+
+if TYPE_CHECKING:
+    from .tson import TsonData
 
 # Module-level aliases so route handlers that import from nxserver can use
 # ``render_template`` without importing from Nexa.template directly.
@@ -95,6 +98,7 @@ class Request:
         self._query: Optional[dict[str, list[str]]] = None
         self._args: Optional[dict[str, Any]] = None
         self._json: Any = _UNSET
+        self._tson: Any = None
         self._text: Optional[str] = None
         self._form: Optional[dict[str, Any]] = None
         self._files: Optional[dict[str, Any]] = None
@@ -153,6 +157,27 @@ class Request:
         if self._json is _UNSET:
             self._json = self._parse_json()
         return self._json
+
+    @property
+    def tson(self) -> Optional["TsonData"]:
+        """Return the values extracted by the most recent ``tsonify`` call."""
+        return self._tson
+
+    def tsonify(self, template: object) -> "TsonData":
+        """Validate this request's JSON body against a Tsonify template.
+
+        Tsonify errors use NXserver's normal HTTP 400 response path. The
+        extracted values are stored on this per-request object as ``tson``.
+        """
+        from .tson import TsonifyError, parse
+
+        self._tson = None
+        try:
+            result = parse(template, self.json)
+        except TsonifyError as exc:
+            raise _RequestError(400, "Bad Request", str(exc)) from exc
+        self._tson = result
+        return result
 
     @property
     def form(self) -> dict[str, Any]:

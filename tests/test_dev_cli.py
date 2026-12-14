@@ -1,13 +1,13 @@
+import contextlib
+import io
 import sys
 import types
 
 import pytest
-from typer.testing import CliRunner
 
 import Nexa.nxserver as nxserver_module
-from Nexa import devserver
+from Nexa import devserver, nexa as nexa_cli
 from Nexa.devtools import DevTools
-from Nexa.nexa import app as cli
 
 APP_SOURCE = """\
 from Nexa import NXserver
@@ -37,12 +37,22 @@ def fake_run(monkeypatch):
     return calls
 
 
+class CliResult:
+    def __init__(self, exit_code, output):
+        self.exit_code = exit_code
+        self.output = output
+
+
 def invoke(*args):
-    return CliRunner().invoke(cli, list(args))
+    stdout = io.StringIO()
+    stderr = io.StringIO()
+    with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+        exit_code = nexa_cli.main(list(args))
+    return CliResult(exit_code, stdout.getvalue() + stderr.getvalue())
 
 
 def combined_output(result):
-    return result.output + getattr(result, "stderr", "")
+    return result.output
 
 
 # ---------------------------------------------------------------------------

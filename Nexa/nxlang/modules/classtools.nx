@@ -1,0 +1,48 @@
+// Standard NXLang class-method tools.
+//
+// Tools are plain values exported by this module.  The runtime interprets
+// their names when they are attached to a method, so new tools can be added
+// here (plus a runtime implementation) without changing the parser.
+
+// Method binding tools
+staticmethod = classtool("staticmethod")
+classmethod = classtool("classmethod")
+property = classtool("property")
+
+// Operator overloading tools
+add = classtool("add")
+sub = classtool("sub")
+mul = classtool("mul")
+div = classtool("div")
+mod = classtool("mod")
+pow = classtool("pow")
+matmul = classtool("matmul")
+
+// Comparison tools
+eq = classtool("eq")
+ne = classtool("ne")
+lt = classtool("lt")
+le = classtool("le")
+gt = classtool("gt")
+ge = classtool("ge")
+
+// Unary and conversion tools
+neg = classtool("neg")
+pos = classtool("pos")
+invert = classtool("invert")
+int = classtool("int")
+str = classtool("str")
+bool = classtool("bool")
+
+// Container and access tools
+getitem = classtool("getitem")
+setitem = classtool("setitem")
+contains = classtool("contains")
+len = classtool("len")
+
+// Other useful tools
+call = classtool("call")
+iter = classtool("iter")
+next = classtool("next")
+repr = classtool("repr")
+hash = classtool("hash")
