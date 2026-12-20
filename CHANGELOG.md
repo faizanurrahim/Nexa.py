@@ -2,6 +2,25 @@
 
 All notable changes to Nexa.py are documented in this file.
 
+## [1.1.1] — 2026-12-16
+
+### Added
+
+- TSON built-in `null` and `dict` datatypes.
+- Nullable TSON datatypes `optstr`, `optint`, `optfloat`, `optbool`, and
+  `optany`.
+- Position-significant `opt` modifier for optional fields: `<opt:int>` makes
+  a field optional, while `<int:opt>` keeps it required.
+- Optional variable-free TSON declarations for both required and optional fields.
+- Class-level `opt = True` support for custom `DATAtype` subclasses.
+
+### Changed
+
+- JSON validation now explicitly rejects non-finite floats and arbitrary
+  Python objects in nested JSON values.
+- TSON extraction is controlled only by the optional `:%VARIABLE%` portion of
+  a marker.
+
 ## [1.0.0] — 2026-11-22
 
 ### Added

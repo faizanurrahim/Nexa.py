@@ -107,6 +107,55 @@ The final `app:app` is Waitress's normal `module:variable` syntax: import the
 `app` module and serve its `app` object. The `if __name__ == "__main__"` guard
 keeps the built-in server from starting when the module is imported.
 
+## Tsonify and Gateway Interfaces
+
+Tsonify validates and extracts JSON request fields through templates:
+
+```python
+from Nexa import NXserver, jsonify, request
+
+app = NXserver("api")
+
+@app.post("/users")
+def create_user():
+    request.tsonify({
+        "name": "{<str>:%name%}",
+        "age": "{<int>:%age%}",
+    })
+    return jsonify({"name": request.tson.name, "age": request.tson.age})
+```
+
+Built-in types include `str`, `int`, `float`, `bool`, `any`, `dict`, `list`,
+`tuple`, `null`, `bytes`, `number`, `decimal`, numeric/string/collection
+validators, and nullable/optional variants. Custom types subclass `DATAtype`
+and implement `__called__()` and `__validate__()`.
+
+Nexa can expose the same application through a selected protocol gateway:
+
+```python
+from Nexa import NXserver
+from Nexa.gateway_interfaces import WSGI, asyncSGI, NXSGI, asyncNXSGI
+
+wsgi_app = NXserver("wsgi", gateway=WSGI)
+asgi_app = NXserver("asgi", gateway=asyncSGI)
+nxsgi_app = NXserver("nxsgi", gateway=NXSGI)
+async_nxsgi_app = NXserver("async-nxsgi", gateway=asyncNXSGI)
+
+wsgi_server = wsgi_app.client
+asgi_server = asgi_app.client
+nxsgi_client = nxsgi_app.client
+async_nxsgi_client = async_nxsgi_app.client
+```
+
+- `app.client` is the protocol-specific callable; `app` remains the framework application.
+- WSGI clients use `server(environ, start_response)`.
+- ASGI clients use `await server(scope, receive, send)`.
+- NXSGI clients use Nexa's `NSGIREQUEST` and `NSGIRESPONSE` classes.
+- Async NXSGI is Nexa-specific and distinct from ASGI.
+
+See [concepts.md](concepts.md) for complete Tsonify, custom datatype, gateway,
+and deployment examples.
+
 ---
 
 ## Templating

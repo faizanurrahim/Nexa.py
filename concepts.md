@@ -143,15 +143,18 @@ user_template = {
 }
 ```
 
-The marker has this exact form:
+The marker has this general form:
 
 ```text
 {<TYPE>:%VARIABLE%}
+{<TYPE>}
 ```
 
 - `TYPE` is a built-in type name (`str`, `int`, `float`, `bool`, or `any`) or
   the name of a registered `DATAtype` subclass.
-- `VARIABLE` is the attribute name used to retrieve the extracted value.
+- `VARIABLE` is optional. When supplied, the attribute name used to retrieve
+  the extracted value. When omitted, the field is validated but no extracted
+  value is stored.
 - The dictionary key on the left identifies the incoming JSON field.
 
 For example, the `display_name` field above is available as `data.name`:
@@ -163,9 +166,49 @@ non-string field names, unknown types, and other template shapes are invalid.
 Variable names must be distinct public Python identifiers: Python keywords
 and names beginning with `_` are not allowed.
 
-All declared fields are required. If a field is present with JSON `null`, it
-is present and is accepted only by a matching type such as `<any>`. Incoming
-fields that are not mentioned in the template are ignored.
+Plain declared fields are required unless the custom datatype declares
+`opt = True`. Incoming fields that are not mentioned in the template are
+ignored.
+
+### Optional field modifier
+
+Use `<opt:TYPE>` to make a field optional. This is a field modifier, not a
+datatype name:
+
+```python
+template = {
+    "age": "{<opt:int>:%age%}",
+}
+```
+
+The field may be absent. If it is present, it must be an integer. The
+variable is extracted only when a payload supplies the field. The variable
+can also be omitted:
+
+```python
+template = {"age": "{<opt:int>}"}  # validate if present; never extract
+```
+
+The opposite ordering is required, not nullable:
+
+```python
+template = {"age": "{<int:opt>:%age%}"}
+```
+
+Here `opt` is a position-significant modifier and means `age` remains
+required. The `opt` modifier works with built-in types, nullable types, and
+registered custom datatypes.
+
+Examples:
+
+```python
+parse({"age": "{<opt:int>:%age%}"}, {})                 # valid
+parse({"age": "{<opt:int>:%age%}"}, {"age": 20})        # valid
+parse({"age": "{<opt:int>:%age%}"}, {"age": "20"})      # ValidationError
+parse({"age": "{<int:opt>:%age%}"}, {})                 # ValidationError
+parse({"age": "{<optint>:%age%}"}, {"age": None})       # valid
+parse({"age": "{<int>:%age%}"}, {"age": None})          # ValidationError
+```
 
 ## Built-in types
 
@@ -176,11 +219,21 @@ fields that are not mentioned in the template are ignored.
 | `<float>` | Finite JSON floating-point number | An integer such as `5` and a boolean are rejected; use a floating-point JSON number such as `5.0`. |
 | `<bool>` | JSON boolean | Only `true` and `false` JSON values are accepted, not strings such as `"true"`. |
 | `<any>` | Any JSON-compatible value | Accepts strings, integers, finite floats, booleans, arrays, objects, and `null`, including nested JSON values. |
+| `<null>` | Python `None` / JSON `null` | No other value is accepted. |
+| `<dict>` | JSON-compatible dictionary | Dictionary keys must be strings; nested values must be JSON-compatible. |
+| `<optstr>` | String or `null` | This is a nullable datatype. |
+| `<optint>` | Integer or `null` | Booleans are rejected. |
+| `<optfloat>` | Finite float or `null` | Integer and boolean values are rejected. |
+| `<optbool>` | Boolean or `null` | Only booleans or `null` are accepted. |
+| `<optany>` | Any JSON-compatible value or `null` | The JSON-value rules are the same as `<any>`. |
 
 The corresponding Python type classes are exported from `Nexa.tson`:
 
 ```python
-from Nexa.tson import DATAtype, string, integer, bool, float, any
+from Nexa.tson import (
+    DATAtype, string, integer, bool, float, any,
+    null, dict, optstr, optint, optfloat, optbool, optany,
+)
 ```
 
 Because `bool`, `float`, and `any` shadow Python built-ins in the importing
@@ -321,6 +374,28 @@ Validation occurs in two stages:
 2. Tsonify calls the custom `__validate__(value)` method. It must return
    `True` for the value to pass.
 
+Custom types can make a field optional with the class-level `opt = True`
+attribute:
+
+```python
+class OptionalName(DATAtype):
+    opt = True
+
+    def __called__(self):
+        return self.defaults(string)
+
+    def __validate__(self, value):
+        return isinstance(value, str) and len(value) >= 3
+```
+
+This is separate from template syntax. `<opt:OptionalName>` makes the field
+optional for that template declaration, while `<OptionalName:opt>` explicitly
+makes the field required. A plain `<OptionalName>` inherits the class-level
+`opt = True` behavior. A present value must still pass both `defaults(...)`
+and `__validate__()`. Tsonify does not call custom validation for `None`
+unless the custom datatype declares nullable behavior through a nullable
+default such as `null`, `optstr`, or `any`.
+
 `defaults(string, integer, bool)` declares an accepted set: a value may match
 any one of those built-in types. The custom validation step can make that set
 more restrictive, but cannot allow a value that matches none of the declared
@@ -342,6 +417,7 @@ Request**:
 | Malformed JSON | `Malformed JSON body: ...` |
 | Missing required field | `Missing required field 'name'.` |
 | Incorrect built-in type | `Field 'age' must be of type integer.` |
+| Optional field with invalid supplied value | `Field 'age' must be of type integer.` |
 | Failed custom validation | The affected field is reported as invalid. |
 | Invalid template or unknown type | A detail identifies the template or type problem. |
 
@@ -393,7 +469,186 @@ failures to HTTP 400 automatically.
 
 ---
 
-# Concept 3: Templating Using NXscript
+# Concept 3: Gateway Interfaces
+
+NXserver keeps the framework application and its routing system separate from
+the protocol adapter that receives HTTP traffic. Initialize an application
+with `gateway=...`; Nexa creates a protocol-specific callable at
+`app.client`. The `NXserver` instance itself remains the framework application
+and keeps its route registration, lifecycle hooks, and request context.
+
+The built-in gateway values are:
+
+| Gateway | Import | Client behavior |
+|---|---|---|
+| `WSGI` | `from Nexa.gateway_interfaces import WSGI` | Synchronous WSGI 3 callable |
+| `asyncSGI` | `from Nexa.gateway_interfaces import asyncSGI` | ASGI 3 asynchronous callable |
+| `NXSGI` | `from Nexa.gateway_interfaces import NXSGI` | Synchronous Nexa NXSGI callable |
+| `asyncNXSGI` | `from Nexa.gateway_interfaces import asyncNXSGI` | Asynchronous Nexa NXSGI callable |
+
+The legacy `NXserver.__call__(environ, start_response)` behavior remains
+available for backward compatibility. New deployments should use
+`app.client`, so the framework application is not silently replaced by a
+protocol adapter.
+
+## WSGI gateway
+
+```python
+from Nexa import NXserver, jsonify
+from Nexa.gateway_interfaces import WSGI
+
+app = NXserver("app", gateway=WSGI)
+
+@app.get("/")
+def index():
+    return jsonify({"protocol": "wsgi"})
+
+server = app.client
+```
+
+`server` is a synchronous WSGI callable:
+
+```text
+server(environ, start_response)
+```
+
+Deploy it with a standard WSGI server:
+
+```text
+waitress-serve --listen=127.0.0.1:8080 app:server
+gunicorn app:server
+```
+
+Synchronous route handlers run normally. An async route function in a WSGI
+gateway is awaited in an isolated event loop, so it still executes correctly
+but WSGI itself remains a synchronous protocol.
+
+## ASGI gateway
+
+```python
+from Nexa import NXserver, jsonify
+from Nexa.gateway_interfaces import asyncSGI
+
+app = NXserver("app", gateway=asyncSGI)
+
+@app.get("/")
+async def index():
+    return jsonify({"protocol": "asgi"})
+
+server = app.client
+```
+
+`server` follows the ASGI 3 HTTP signature:
+
+```python
+await server(scope, receive, send)
+```
+
+Deploy with an ASGI server:
+
+```bash
+uvicorn app:server
+```
+
+The adapter handles HTTP and lifespan messages, reads streamed request bodies,
+sends ASGI response start/body events, and preserves 404 and Nexa JSON error
+responses. WebSocket and HTTP/2 native multiplexing are outside this gateway
+adapter; Nexa WebSocket support remains a separate NXserver feature.
+
+Async route handlers are awaited directly. Synchronous route handlers are
+offloaded away from the ASGI event loop. Mixed sync and async handlers on the
+same application are supported.
+
+## NXSGI gateway
+
+NXSGI is Nexa's own protocol-neutral synchronous gateway. It does not use ASGI.
+
+```python
+from Nexa import NXserver
+from Nexa.gateway_interfaces import (
+    NXSGI,
+    NSGIREQUEST,
+    NSGIRESPONSE,
+)
+
+app = NXserver("app", gateway=NXSGI)
+
+@app.client.get("/")
+def index(request: NSGIREQUEST):
+    return NSGIRESPONSE(
+        status=200,
+        payload="Hello from Nexa",
+        headers={"Content-Type": "text/plain"},
+    )
+
+client = app.client
+response = client.handle(NSGIREQUEST(method="GET", path="/"))
+```
+
+Core `app.get()`, `app.post()`, and other NXserver decorators can also register
+normal Nexa handlers. The NXSGI client additionally provides `route`, `get`,
+`post`, `put`, `patch`, `delete`, `handle`, `conn`, and `response_handler`.
+It is also callable as:
+
+```python
+response = client("GET", "/", payload=b"", headers={})
+```
+
+The NXSGI response and request names are:
+
+- `NSGIREQUEST(method="GET", path="/", payload=None, headers=None, response=None)`
+- `NSGIRESPONSE(status=200, payload=b"", headers=None)`
+- `NSGIREQUESTHANDLER(request)`
+- `NSGIERR`
+
+The misspelled compatibility name `NSGIREPONSE` is retained as an alias. The
+older misspelled `Cleint` name is retained as an alias for `Client`.
+
+`NXSGI.handle_forever(host="127.0.0.1", port=3000)` starts a standard-library
+HTTP server for local or embedded synchronous NXSGI use.
+
+## Async NXSGI gateway
+
+```python
+import asyncio
+
+from Nexa import NXserver
+from Nexa.gateway_interfaces import asyncNXSGI, NSGIREQUEST
+
+app = NXserver("app", gateway=asyncNXSGI)
+
+@app.get("/hello")
+async def hello():
+    return "Hello"
+
+async def main():
+    response = await app.client(
+        NSGIREQUEST(method="GET", path="/hello")
+    )
+    print(response.status, response.payload)
+
+asyncio.run(main())
+```
+
+Async NXSGI is Nexa-specific and separate from ASGI. Its callable is an
+ordinary coroutine, and it does not accept `(scope, receive, send)`. It awaits
+async route handlers, while synchronous handlers remain supported and are
+dispatched without blocking the caller.
+
+## Gateway selection and errors
+
+Gateway selection is centralized in `NXserver`:
+
+```python
+app = NXserver("app", gateway=WSGI)
+app = NXserver("app", gateway="ASGI")
+```
+
+Unknown string names raise `ValueError` at initialization. Unsupported or
+non-callable gateway objects raise `TypeError`. Nexa deliberately does not
+silently fall back to another protocol.
+
+# Concept 4: Templating Using NXscript
 
 Nexa.py includes a built-in templating engine called **NXscript**.
 
@@ -569,7 +824,7 @@ Here, `Name=name` passes the Python variable `name` into the NXscript template.
 The `{{Name}}` syntax tells NXscript to resolve the template variable using the value passed from Python.
 
 This allows developers to generate dynamic HTML pages without manually constructing HTML responses.
-# Concept 4: Database Management Using NXsql
+# Concept 5: Database Management Using NXsql
 
 Nexa.py provides **NXsql**, a database schema compiler and SQLite runner that simplifies database table creation and SQL execution.
 
@@ -949,7 +1204,7 @@ Returns:
 | Use timestamp defaults | `CURRENT_TIMESTAMP` |
 
 **NXsql makes database schema creation and SQL execution easier while retaining compatibility with SQLite.**
-# Concept 5: NXscript (.nxs) — Nexa's Native Template and Scripting Language
+# Concept 6: NXscript (.nxs) — Nexa's Native Template and Scripting Language
 
 NXscript is Nexa.py's built-in template and scripting language, designed to make dynamic HTML rendering easier.
 

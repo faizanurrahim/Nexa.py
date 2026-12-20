@@ -51,6 +51,12 @@ from .nxlang import NXLang
 from .nxserver import Nserver, NXserver, jsonify, render_template, request, redirect, Session, Response, HTMLResponse, TextResponse, text, html, CorsConfig
 from .static import StaticFiles
 from .websocket import WebSocket, WebSocketServer
+from .gateway_interfaces import (
+    WSGI,
+    asyncSGI,
+    NXSGI,
+    asyncNXSGI,
+)
 
 
 # Create Nforms namespace class for cleaner imports
@@ -134,4 +140,8 @@ __all__ = [
     "html",
     "NXLang",
     "NXLangERR",
+    "WSGI",
+    "asyncSGI",
+    "NXSGI",
+    "asyncNXSGI",
 ]

@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "Nexa.py"
-version = "1.1.0"
+version = "1.2.2"
 description = "Nexa.py — a Python-based web framework and development platform"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -61,6 +61,7 @@ packages = [
     "Nexa.NEXA",
     "Nexa.nxlang",
     "Nexa.tson",
+    "Nexa.gateway_interfaces",
     "nova",
     "nova.presets"
 ]

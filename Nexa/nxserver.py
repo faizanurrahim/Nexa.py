@@ -4,6 +4,7 @@ import asyncio
 import errno
 import io
 import ipaddress
+import inspect
 import json
 import operator
 import traceback
@@ -1440,6 +1441,7 @@ class NXserver:
         session_secret: Optional[str] = None,
         session_expires: int = 86400,
         cors_preflight: bool = True,
+        gateway: Any = None,
     ) -> None:
         self.name = name
         if isinstance(port, bool):
@@ -1498,6 +1500,10 @@ class NXserver:
         self.project_dir = project_dir
         self.static_dir = (project_dir / static_folder).resolve()
         self.template_dir = (project_dir / template_folder).resolve()
+        from .gateway_interfaces import create_gateway
+
+        self.gateway = gateway
+        self.client = create_gateway(gateway, self)
 
     # -- route registration ---------------------------------------------------
 
@@ -2058,6 +2064,18 @@ class NXserver:
 
             try:
                 response = route.handler(**params) if route.param_names else route.handler()
+                if inspect.isawaitable(response):
+                    try:
+                        asyncio.get_running_loop()
+                    except RuntimeError:
+                        response = asyncio.run(response)
+                    else:
+                        # A synchronous gateway cannot await on an active loop.
+                        # Run the awaitable in an isolated thread event loop.
+                        from concurrent.futures import ThreadPoolExecutor
+
+                        with ThreadPoolExecutor(max_workers=1) as executor:
+                            response = executor.submit(asyncio.run, response).result()
                 body, content_type, status, headers = self._normalize_response(response)
             except _RequestError as exc:
                 return self._error_response(exc.status, exc.title, exc.detail)

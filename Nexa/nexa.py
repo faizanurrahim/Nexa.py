@@ -16,7 +16,7 @@ class NexaError(Exception):
     """Base error class for Nexa.py."""
 
 
-__version__ = "1.1.0"
+__version__ = "1.2.2"
 
 PROG = "nexa"
 COMMANDS = ("doctor", "info", "run", "exec", "dev", "routes")

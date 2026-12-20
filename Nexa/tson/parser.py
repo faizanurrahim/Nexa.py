@@ -11,15 +11,17 @@ from .errors import TemplateError, ValidationError
 from .types import DATAtype, resolve_type
 
 _FIELD_PATTERN = re.compile(
-    r"\{<(?P<type>[A-Za-z_][A-Za-z0-9_]*)>:%(?P<variable>[A-Za-z_][A-Za-z0-9_]*)%\}"
+    r"\{<(?P<type>[A-Za-z_][A-Za-z0-9_]*(?::[A-Za-z_][A-Za-z0-9_]*)*)>"
+    r"(?::%(?P<variable>[A-Za-z_][A-Za-z0-9_]*)%)?\}"
 )
 
 
 @dataclass(frozen=True)
 class _Field:
     key: str
-    variable: str
+    variable: str | None
     data_type: DATAtype
+    optional: bool
 
 
 class TsonData:
@@ -70,21 +72,43 @@ class Tsonify:
                     "'{<TYPE>:%VARIABLE%}'."
                 )
 
-            type_name = match.group("type")
+            type_expression = match.group("type")
+            type_parts = type_expression.split(":")
+            optional = False
+            if len(type_parts) == 2:
+                if type_parts[0] == "opt":
+                    optional = True
+                    type_name = type_parts[1]
+                elif type_parts[1] == "opt":
+                    optional = False
+                    type_name = type_parts[0]
+                else:
+                    raise TemplateError(
+                        f"Invalid Tsonify datatype modifier in field {key!r}; "
+                        "'opt' must be the first or second datatype component."
+                    )
+            elif len(type_parts) == 1:
+                type_name = type_parts[0]
+            else:
+                raise TemplateError(
+                    f"Invalid Tsonify datatype expression {type_expression!r} "
+                    f"for field {key!r}."
+                )
+
             data_type = resolve_type(type_name)
             if data_type is None:
                 raise TemplateError(f"Unknown Tsonify data type {type_name!r}.")
-
             variable = match.group("variable")
-            if keyword.iskeyword(variable) or variable.startswith("_"):
-                raise TemplateError(
-                    f"Extracted variable {variable!r} must be a public Python identifier."
-                )
-            if variable in variables:
-                raise TemplateError(
-                    f"Extracted variable {variable!r} is declared more than once."
-                )
-            variables.add(variable)
+            if variable is not None:
+                if keyword.iskeyword(variable) or variable.startswith("_"):
+                    raise TemplateError(
+                        f"Extracted variable {variable!r} must be a public Python identifier."
+                    )
+                if variable in variables:
+                    raise TemplateError(
+                        f"Extracted variable {variable!r} is declared more than once."
+                    )
+                variables.add(variable)
 
             try:
                 type_instance = data_type()
@@ -94,7 +118,9 @@ class Tsonify:
                 raise TemplateError(
                     f"Could not initialize Tsonify data type {type_name!r}: {exc}"
                 ) from exc
-            fields.append(_Field(key, variable, type_instance))
+            if len(type_parts) == 1:
+                optional = bool(getattr(data_type, "opt", False))
+            fields.append(_Field(key, variable, type_instance, optional))
 
         self._fields = tuple(fields)
 
@@ -106,6 +132,8 @@ class Tsonify:
         extracted: dict[str, Any] = {}
         for field in self._fields:
             if field.key not in payload:
+                if field.optional:
+                    continue
                 raise ValidationError(f"Missing required field {field.key!r}.")
             value = payload[field.key]
             try:
@@ -121,7 +149,8 @@ class Tsonify:
                     f"Field {field.key!r} must be of type "
                     f"{type(field.data_type).__name__}."
                 )
-            extracted[field.variable] = value
+            if field.variable is not None:
+                extracted[field.variable] = value
         return TsonData(extracted)
 
 
